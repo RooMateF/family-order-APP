@@ -93,6 +93,8 @@ let deleteType = 'gathering';
 let menus = [];
 let currentEditMenuId = null;
 let editMenuItems = [];
+let editMenuItemsOriginal = [];   // 開啟編輯器時的快照，用來比對哪些品項的價格/名稱被改了
+let editingMenuItemIndex = null;  // 目前正在被行內編輯的品項索引
 let activeSuggestionInput = null;
 
 const wheelColors = ['#4a5568', '#8b7355', '#6b8e5f', '#a0522d', '#708090', '#5d6d7e', '#7d6544', '#5a7a50', '#6a7b8c', '#7a6b5c'];
@@ -1158,20 +1160,35 @@ function renderMenuList() {
 
 function openMenuEditor(menuId) {
     currentEditMenuId = menuId;
+    editingMenuItemIndex = null;
     
     if (menuId) {
         const menu = menus.find(m => m.id === menuId);
         document.getElementById('menu-edit-title').textContent = '編輯菜單';
         document.getElementById('menu-name-input').value = menu ? menu.name : '';
-        editMenuItems = menu && menu.items ? [...menu.items] : [];
+        editMenuItems = menu && menu.items ? menu.items.map(ensureMenuItemId) : [];
     } else {
         document.getElementById('menu-edit-title').textContent = '建立菜單';
         document.getElementById('menu-name-input').value = '';
         editMenuItems = [];
     }
     
+    // 保留一份開啟當下的快照，儲存時用來比對哪些品項的價格/名稱被改了，
+    // 才能同步更新到正在進行中的點餐
+    editMenuItemsOriginal = editMenuItems.map(item => ({ ...item }));
+    
     renderEditMenuItems();
     showScreen('menuEdit');
+}
+
+// 舊資料的品項沒有 id，補上一個穩定的 id 方便之後比對異動
+function ensureMenuItemId(item) {
+    if (item.id) return { ...item };
+    return { ...item, id: generateMenuItemId() };
+}
+
+function generateMenuItemId() {
+    return 'item_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
 }
 
 function renderEditMenuItems() {
@@ -1181,13 +1198,52 @@ function renderEditMenuItems() {
         return;
     }
     
-    list.innerHTML = editMenuItems.map((item, i) => `
-        <div class="menu-item-row">
-            <span class="menu-item-name">${item.name}</span>
-            <span class="menu-item-price">${item.price ? '$' + item.price : '-'}</span>
-            <button class="btn-remove-order" onclick="removeEditMenuItem(${i})">×</button>
-        </div>
-    `).join('');
+    list.innerHTML = editMenuItems.map((item, i) => {
+        if (editingMenuItemIndex === i) {
+            return `
+                <div class="menu-item-row-editing">
+                    <input type="text" class="menu-item-edit-name" id="edit-item-name-${i}"
+                        value="${(item.name || '').replace(/"/g, '&quot;')}" placeholder="餐點名稱">
+                    <input type="number" class="menu-item-edit-price" id="edit-item-price-${i}"
+                        value="${item.price !== null && item.price !== undefined ? item.price : ''}" placeholder="價格" min="0">
+                    <button class="btn-icon-confirm" onclick="confirmEditMenuItem(${i})" title="儲存">✓</button>
+                    <button class="btn-icon-cancel" onclick="cancelEditMenuItem()" title="取消">×</button>
+                </div>
+            `;
+        }
+        return `
+            <div class="menu-item-row">
+                <span class="menu-item-name">${item.name}</span>
+                <span class="menu-item-price">${item.price ? '$' + item.price : '-'}</span>
+                <button class="btn-icon-edit" onclick="startEditMenuItem(${i})" title="修改價格/名稱">✎</button>
+                <button class="btn-remove-order" onclick="removeEditMenuItem(${i})" title="刪除">×</button>
+            </div>
+        `;
+    }).join('');
+}
+
+function startEditMenuItem(index) {
+    editingMenuItemIndex = index;
+    renderEditMenuItems();
+    const nameInput = document.getElementById(`edit-item-name-${index}`);
+    if (nameInput) { nameInput.focus(); nameInput.select(); }
+}
+
+function cancelEditMenuItem() {
+    editingMenuItemIndex = null;
+    renderEditMenuItems();
+}
+
+function confirmEditMenuItem(index) {
+    const nameInput = document.getElementById(`edit-item-name-${index}`);
+    const priceInput = document.getElementById(`edit-item-price-${index}`);
+    const name = nameInput.value.trim();
+    if (!name) { alert('請輸入餐點名稱'); return; }
+    const price = priceInput.value !== '' ? parseInt(priceInput.value) : null;
+    
+    editMenuItems[index] = { ...editMenuItems[index], name, price };
+    editingMenuItemIndex = null;
+    renderEditMenuItems();
 }
 
 function addMenuItem() {
@@ -1198,7 +1254,7 @@ function addMenuItem() {
     
     if (!name) return;
     
-    editMenuItems.push({ name, price });
+    editMenuItems.push({ id: generateMenuItemId(), name, price });
     renderEditMenuItems();
     nameInput.value = '';
     priceInput.value = '';
@@ -1207,12 +1263,26 @@ function addMenuItem() {
 
 function removeEditMenuItem(index) {
     editMenuItems.splice(index, 1);
+    if (editingMenuItemIndex === index) editingMenuItemIndex = null;
+    else if (editingMenuItemIndex !== null && editingMenuItemIndex > index) editingMenuItemIndex--;
     renderEditMenuItems();
 }
 
 async function saveMenu() {
     const name = document.getElementById('menu-name-input').value.trim();
     if (!name) return alert('請輸入菜單名稱');
+    
+    // 找出價格或名稱有變動的品項（用 id 比對開啟編輯器時的快照）
+    const changedItems = [];
+    editMenuItems.forEach(item => {
+        const original = editMenuItemsOriginal.find(o => o.id === item.id);
+        if (!original) return;
+        const oldPrice = original.price !== null && original.price !== undefined ? original.price : null;
+        const newPrice = item.price !== null && item.price !== undefined ? item.price : null;
+        if (original.name !== item.name || oldPrice !== newPrice) {
+            changedItems.push({ oldName: original.name, newName: item.name, newPrice: newPrice });
+        }
+    });
     
     try {
         if (currentEditMenuId) {
@@ -1221,6 +1291,10 @@ async function saveMenu() {
                 name: name,
                 items: editMenuItems
             });
+            // 同步更新所有使用這份菜單、正在進行中的點餐
+            if (changedItems.length > 0) {
+                await syncMenuChangesToGatherings(currentEditMenuId, changedItems);
+            }
         } else {
             // 建立新菜單
             await db.collection('menus').add({
@@ -1236,6 +1310,48 @@ async function saveMenu() {
     } catch (e) {
         console.error('儲存菜單失敗:', e);
         alert('儲存失敗：' + e.message);
+    }
+}
+
+// 將菜單品項的名稱/價格異動，同步套用到所有使用此菜單、狀態為「進行中」的點餐紀錄
+async function syncMenuChangesToGatherings(menuId, changedItems) {
+    try {
+        const snap = await db.collection('gatherings').where('status', '==', 'active').get();
+        const updates = [];
+        
+        snap.forEach(doc => {
+            const data = doc.data();
+            const menuIds = data.menuIds || (data.menuId ? [data.menuId] : []);
+            if (!menuIds.includes(menuId)) return;
+            
+            const orders = data.orders || {};
+            let changed = false;
+            
+            Object.keys(orders).forEach(memberId => {
+                const arr = orders[memberId];
+                if (!Array.isArray(arr)) return;
+                arr.forEach(o => {
+                    if (!o || !o.name) return;
+                    const match = changedItems.find(c => c.oldName === o.name);
+                    if (match) {
+                        o.name = match.newName;
+                        o.price = match.newPrice !== null ? match.newPrice : '';
+                        changed = true;
+                    }
+                });
+            });
+            
+            if (changed) {
+                updates.push(db.collection('gatherings').doc(doc.id).update({ orders: orders }));
+            }
+        });
+        
+        if (updates.length > 0) {
+            await Promise.all(updates);
+        }
+    } catch (e) {
+        console.error('同步點餐資料失敗:', e);
+        alert('菜單已儲存，但同步更新進行中的點餐時發生錯誤：' + e.message);
     }
 }
 
@@ -1427,6 +1543,9 @@ window.toggleGatheringStatus = toggleGatheringStatus;
 window.requestDelete = requestDelete;
 window.openMenuEditor = openMenuEditor;
 window.removeEditMenuItem = removeEditMenuItem;
+window.startEditMenuItem = startEditMenuItem;
+window.cancelEditMenuItem = cancelEditMenuItem;
+window.confirmEditMenuItem = confirmEditMenuItem;
 window.showMenuSuggestions = showMenuSuggestions;
 window.selectSuggestion = selectSuggestion;
 window.handleInputBlur = handleInputBlur;
