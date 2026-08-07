@@ -36,6 +36,10 @@
                             <input type="text" id="wheel-new-option" class="wheel-input" placeholder="輸入選項...">
                             <button class="btn btn-secondary" id="add-wheel-option">新增</button>
                         </div>
+                        <div class="wheel-toolbar-row">
+                            <button type="button" class="btn btn-ghost btn-small" id="wheel-load-menu-btn">從菜單載入</button>
+                            <button type="button" class="btn btn-ghost btn-small" id="wheel-clear-btn">清空全部</button>
+                        </div>
                     </div>
                     <div class="wheel-container">
                         <div class="wheel-pointer"></div>
@@ -91,6 +95,19 @@
                 <div class="form-actions">
                     <button type="button" class="btn btn-ghost" id="cancel-delete">取消</button>
                     <button type="button" class="btn btn-danger" id="confirm-delete">刪除</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 從菜單載入轉盤選項 Modal -->
+        <div id="wheel-menu-modal" class="modal">
+            <div class="modal-content">
+                <div class="modal-header"><h2>從菜單載入選項</h2></div>
+                <p class="modal-message">選擇要把哪些菜單的品項加進轉盤，重複的選項會自動略過</p>
+                <div id="wheel-menu-checkboxes" class="menu-checkbox-list"></div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-ghost" id="cancel-wheel-menu">取消</button>
+                    <button type="button" class="btn btn-primary" id="confirm-wheel-menu">加入轉盤</button>
                 </div>
             </div>
         </div>

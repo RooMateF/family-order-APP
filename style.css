@@ -29,6 +29,10 @@
 
 * { margin: 0; padding: 0; box-sizing: border-box; }
 
+html {
+    overflow-x: hidden;
+}
+
 body {
     /* 圓體（Huninn）筆畫圓潤、字重清楚，比原本細長的宋體更好辨識，
        特別是給長輩使用時可以降低閱讀負擔；Noto Sans TC 當備援確保各種字重都撐得住 */
@@ -37,6 +41,7 @@ body {
     color: var(--text-primary);
     min-height: 100vh;
     line-height: 1.8;
+    overflow-x: hidden;
     -webkit-tap-highlight-color: transparent;
     touch-action: manipulation;
 }
@@ -99,6 +104,7 @@ body::before {
     align-items: center;
     justify-content: center;
     gap: 8px;
+    white-space: nowrap;
     user-select: none;
     -webkit-user-select: none;
 }
@@ -214,10 +220,12 @@ body::before {
 .wheel-option-tag {
     display: inline-flex; align-items: center; gap: 6px;
     padding: 6px 12px;
+    max-width: 100%;
     background: var(--bg-secondary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     font-size: var(--fs-sm);
+    overflow-wrap: anywhere;
 }
 .wheel-option-remove {
     background: none; border: none;
@@ -229,13 +237,20 @@ body::before {
 
 .wheel-input-row { display: flex; gap: 8px; }
 .wheel-input {
-    flex: 1; padding: 12px 14px;
+    flex: 1; min-width: 0; padding: 12px 14px;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
     font-size: var(--fs-base); font-family: inherit;
     background: var(--bg-primary);
 }
 .wheel-input:focus { outline: none; border-color: var(--accent-ink); }
+
+.wheel-toolbar-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 10px;
+}
+.wheel-toolbar-row .btn { flex: 1; }
 
 .wheel-container {
     position: relative;
@@ -625,6 +640,38 @@ body::before {
     border-bottom: 1px solid var(--border-color);
     font-weight: 700;
 }
+.summary-section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px; padding-bottom: 6px;
+    border-bottom: 1px solid var(--border-color);
+    flex-wrap: wrap;
+}
+.summary-section-header h3 {
+    margin-bottom: 0; padding-bottom: 0; border-bottom: none;
+}
+.summary-sort-toggle {
+    display: flex;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    overflow: hidden;
+    flex: 0 0 auto;
+}
+.summary-sort-btn {
+    background: var(--bg-card);
+    border: none;
+    padding: 6px 10px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    font-family: inherit;
+    color: var(--text-secondary);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.summary-sort-btn + .summary-sort-btn { border-left: 1px solid var(--border-color); }
+.summary-sort-btn.active { background: var(--accent-ink); color: #fff; }
 .summary-item {
     display: flex; justify-content: space-between; align-items: center;
     padding: 8px 0;
@@ -729,6 +776,7 @@ body::before {
 }
 .menu-item-add input {
     flex: 1;
+    min-width: 0;
     padding: 12px;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);
@@ -869,16 +917,35 @@ body::before {
 .family-member-edit-item span {
     font-size: var(--fs-base);
 }
-.family-member-edit-item button {
-    background: none;
-    border: none;
-    color: var(--text-light);
-    cursor: pointer;
-    font-size: var(--fs-base);
-    padding: 4px 8px;
+.family-member-edit-actions {
+    display: flex;
+    gap: 6px;
 }
-.family-member-edit-item button:hover {
-    color: var(--accent-rust);
+.btn-icon-delete-member {
+    width: 32px; height: 32px; padding: 0; flex: 0 0 32px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-card);
+    color: var(--text-light);
+    border: 1px solid var(--border-color);
+    cursor: pointer; font-size: var(--fs-base);
+    display: flex; align-items: center; justify-content: center;
+}
+.btn-icon-delete-member:hover { background: var(--accent-rust); color: #fff; border-color: var(--accent-rust); }
+
+.family-member-edit-item-editing {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    background: var(--bg-secondary);
+    border-radius: var(--radius-sm);
+}
+.family-member-edit-name-input {
+    flex: 1; min-width: 0;
+    padding: 8px 10px; border: 1px solid var(--accent-ink);
+    border-radius: var(--radius-sm);
+    font-family: inherit; font-size: var(--fs-base);
+    background: var(--bg-card);
 }
 .member-add-row {
     display: flex;
@@ -886,6 +953,7 @@ body::before {
 }
 .member-add-row input {
     flex: 1;
+    min-width: 0;
     padding: 10px 12px;
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);

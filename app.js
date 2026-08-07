@@ -131,7 +131,8 @@ const modals = {
     summary: document.getElementById('summary-modal'),
     family: document.getElementById('family-modal'),
     menuView: document.getElementById('menu-view-modal'),
-    menuPicker: document.getElementById('menu-picker-modal')
+    menuPicker: document.getElementById('menu-picker-modal'),
+    wheelMenu: document.getElementById('wheel-menu-modal')
 };
 
 function showScreen(name) {
@@ -203,6 +204,11 @@ function setupEventListeners() {
     document.getElementById('add-wheel-option').addEventListener('click', addWheelOption);
     document.getElementById('wheel-new-option').addEventListener('keypress', (e) => { if (e.key === 'Enter') { e.preventDefault(); addWheelOption(); } });
     document.getElementById('spin-wheel-btn').addEventListener('click', spinWheel);
+    
+    document.getElementById('wheel-load-menu-btn').addEventListener('click', openWheelMenuLoader);
+    document.getElementById('cancel-wheel-menu').addEventListener('click', () => hideModal('wheelMenu'));
+    document.getElementById('confirm-wheel-menu').addEventListener('click', confirmLoadWheelMenu);
+    document.getElementById('wheel-clear-btn').addEventListener('click', clearWheelOptions);
     
     document.getElementById('menu-manage-btn').addEventListener('click', () => { showScreen('menu'); renderMenuList(); });
     document.getElementById('menu-back').addEventListener('click', () => showScreen('home'));
@@ -779,6 +785,11 @@ function countOrdersAndPrice(orders) {
 }
 
 // ===== 統計 =====
+let summaryGroupedRaw = [];       // 未排序的餐點統計原始資料
+let summaryMemberDetails = [];
+let summaryFamilyTotals = {};
+let summarySortDir = 'desc';      // 'desc' = 貴的排最上面（預設）,'asc' = 便宜的排最上面
+
 async function summarizeOrders() {
     const data = currentGatheringData;
     if (!data) return;
@@ -811,8 +822,11 @@ async function summarizeOrders() {
         });
     });
     
-    const grouped = simpleSummarize(allItems);
-    renderSummary(grouped, memberDetails, familyTotals);
+    summaryGroupedRaw = simpleSummarize(allItems);
+    summaryMemberDetails = memberDetails;
+    summaryFamilyTotals = familyTotals;
+    summarySortDir = 'desc';
+    renderSummary();
     showModal('summary');
 }
 
@@ -824,20 +838,40 @@ function simpleSummarize(items) {
         map[key].count++;
         map[key].totalPrice += parseInt(item.price) || 0;
     });
-    return Object.entries(map).map(([name, data]) => ({ name, count: data.count, totalPrice: data.totalPrice })).sort((a, b) => b.count - a.count);
+    return Object.entries(map).map(([name, data]) => ({ name, count: data.count, totalPrice: data.totalPrice }));
 }
 
-function renderSummary(grouped, memberDetails, familyTotals) {
+// 切換「餐點統計」的金額排序方向
+function toggleSummarySort(dir) {
+    if (summarySortDir === dir) return;
+    summarySortDir = dir;
+    renderSummary();
+}
+
+function renderSummary() {
     const container = document.getElementById('summary-content');
-    const grandTotal = Object.values(familyTotals).reduce((a, b) => a + b, 0);
+    const grandTotal = Object.values(summaryFamilyTotals).reduce((a, b) => a + b, 0);
     
-    if (grouped.length === 0) {
+    if (summaryGroupedRaw.length === 0) {
         container.innerHTML = '<p style="text-align:center;color:#9a9285;padding:20px;">尚無餐點資料</p>';
         return;
     }
     
-    let html = `<div class="summary-section"><h3>餐點統計</h3>`;
-    grouped.forEach(i => {
+    // 依照目前選擇的方向排序（貴到便宜 / 便宜到貴），金額相同時維持原本順序
+    const sorted = summaryGroupedRaw.slice().sort((a, b) =>
+        summarySortDir === 'desc' ? b.totalPrice - a.totalPrice : a.totalPrice - b.totalPrice
+    );
+    
+    let html = `
+        <div class="summary-section">
+            <div class="summary-section-header">
+                <h3>餐點統計</h3>
+                <div class="summary-sort-toggle">
+                    <button class="summary-sort-btn ${summarySortDir === 'desc' ? 'active' : ''}" onclick="toggleSummarySort('desc')">貴到便宜</button>
+                    <button class="summary-sort-btn ${summarySortDir === 'asc' ? 'active' : ''}" onclick="toggleSummarySort('asc')">便宜到貴</button>
+                </div>
+            </div>`;
+    sorted.forEach(i => {
         html += `<div class="summary-item">
             <span class="summary-item-name">${i.name}</span>
             <div>
@@ -846,10 +880,10 @@ function renderSummary(grouped, memberDetails, familyTotals) {
             </div>
         </div>`;
     });
-    html += `<div class="summary-total">共 ${grouped.reduce((s, i) => s + i.count, 0)} 份${grandTotal > 0 ? `，總計 $${grandTotal}` : ''}</div></div>`;
+    html += `<div class="summary-total">共 ${sorted.reduce((s, i) => s + i.count, 0)} 份${grandTotal > 0 ? `，總計 $${grandTotal}` : ''}</div></div>`;
     
     html += '<div class="summary-section"><h3>各家庭金額</h3>';
-    Object.entries(familyTotals).forEach(([name, total]) => {
+    Object.entries(summaryFamilyTotals).forEach(([name, total]) => {
         if (total > 0) {
             html += `<div class="summary-item"><span class="summary-item-name">${name}</span><span class="summary-item-price">$${total}</span></div>`;
         }
@@ -857,11 +891,11 @@ function renderSummary(grouped, memberDetails, familyTotals) {
     html += '</div>';
     
     html += '<div class="summary-section"><h3>個人明細</h3>';
-    memberDetails.forEach(d => {
+    summaryMemberDetails.forEach(d => {
         const items = d.orders.map(o => o.name + (o.price ? `($${o.price})` : '')).join('、');
         html += `<div class="summary-item">
             <span class="summary-item-name">${d.member}</span>
-            <span style="color:#6b655a;font-size:0.85rem;">${items}${d.total > 0 ? ` = $${d.total}` : ''}</span>
+            <span style="color:var(--text-secondary);font-size:var(--fs-sm);">${items}${d.total > 0 ? ` = $${d.total}` : ''}</span>
         </div>`;
     });
     html += '</div>';
@@ -890,7 +924,10 @@ function copySummary() {
         });
     });
     
-    const grouped = simpleSummarize(items.map(name => ({ name, price: 0 })));
+    // 複製結果時，餐點順序跟畫面上目前選擇的排序方式（貴到便宜／便宜到貴）保持一致
+    const grouped = simpleSummarize(items.map(name => ({ name, price: 0 }))).sort((a, b) =>
+        summarySortDir === 'desc' ? b.totalPrice - a.totalPrice : a.totalPrice - b.totalPrice
+    );
     let text = `${data.name}\n${data.date}${data.restaurant ? ' · ' + data.restaurant : ''}\n\n餐點統計：\n`;
     grouped.forEach(i => text += `- ${i.name} x ${i.count}\n`);
     text += `\n共 ${grouped.reduce((s, i) => s + i.count, 0)} 份`;
@@ -1093,6 +1130,69 @@ async function removeWheelOption(i) {
     renderWheelOptions();
     drawWheel(wheelAngle);  // 保留當前角度
     
+    await saveWheelOptions();
+}
+
+// 從菜單直接把品項名稱載入成轉盤選項
+function openWheelMenuLoader() {
+    if (menus.length === 0) {
+        alert('尚無菜單，請先到「菜單管理」建立菜單');
+        return;
+    }
+    
+    const container = document.getElementById('wheel-menu-checkboxes');
+    container.innerHTML = menus.map(m => `
+        <div class="menu-checkbox-item">
+            <input type="checkbox" id="wheel-menu-cb-${m.id}" value="${m.id}" checked>
+            <label for="wheel-menu-cb-${m.id}">${m.name}（${(m.items || []).length} 項）</label>
+        </div>
+    `).join('');
+    
+    showModal('wheelMenu');
+}
+
+async function confirmLoadWheelMenu() {
+    const checkedIds = Array.from(
+        document.querySelectorAll('#wheel-menu-checkboxes input[type="checkbox"]:checked')
+    ).map(cb => cb.value);
+    
+    hideModal('wheelMenu');
+    if (checkedIds.length === 0) return;
+    
+    // 用目前已經存在的選項去重，同一個名稱不會重複加入
+    const existing = new Set(wheelOptions.map(o => o.trim()));
+    let addedCount = 0;
+    
+    checkedIds.forEach(menuId => {
+        const menu = menus.find(m => m.id === menuId);
+        if (!menu) return;
+        (menu.items || []).forEach(item => {
+            const name = (item.name || '').trim();
+            if (!name || existing.has(name)) return;
+            existing.add(name);
+            wheelOptions.push(name);
+            addedCount++;
+        });
+    });
+    
+    if (addedCount === 0) {
+        alert('選擇的菜單品項都已經在轉盤裡了');
+        return;
+    }
+    
+    renderWheelOptions();
+    drawWheel(wheelAngle);  // 保留當前角度
+    await saveWheelOptions();
+}
+
+// 一鍵清空轉盤所有選項（共用資料，所以先跟使用者確認）
+async function clearWheelOptions() {
+    if (wheelOptions.length === 0) return;
+    if (!confirm('確定要清空轉盤裡所有選項嗎？此操作無法復原，所有人看到的轉盤都會一起被清空。')) return;
+    
+    wheelOptions = [];
+    renderWheelOptions();
+    drawWheel(wheelAngle);  // 保留當前角度
     await saveWheelOptions();
 }
 
@@ -1551,6 +1651,7 @@ async function toggleGatheringStatus(id, status) {
 // ===== 家庭成員管理 =====
 let editingFamilyId = null;
 let editingMembers = [];
+let editingMemberIndex = null;  // 目前正在被行內編輯姓名的成員索引
 
 function renderFamilyManageList() {
     const list = document.getElementById('family-manage-list');
@@ -1579,6 +1680,7 @@ function renderFamilyManageList() {
 
 function openFamilyEditor(familyId) {
     editingFamilyId = familyId;
+    editingMemberIndex = null;
     
     if (familyId) {
         // 編輯現有家庭
@@ -1601,16 +1703,53 @@ function openFamilyEditor(familyId) {
 function renderEditingMembers() {
     const list = document.getElementById('family-members-list');
     if (editingMembers.length === 0) {
-        list.innerHTML = '<p style="color: var(--text-light); font-size: 0.9rem;">尚無成員，請新增</p>';
+        list.innerHTML = '<p style="color: var(--text-light); font-size: var(--fs-sm);">尚無成員，請新增</p>';
         return;
     }
     
-    list.innerHTML = editingMembers.map((m, i) => `
-        <div class="family-member-edit-item">
-            <span>${m.name}</span>
-            <button onclick="removeEditingMember(${i})">×</button>
-        </div>
-    `).join('');
+    list.innerHTML = editingMembers.map((m, i) => {
+        if (editingMemberIndex === i) {
+            return `
+                <div class="family-member-edit-item-editing">
+                    <input type="text" class="family-member-edit-name-input" id="edit-member-name-${i}"
+                        value="${(m.name || '').replace(/"/g, '&quot;')}" placeholder="成員姓名">
+                    <button class="btn-icon-confirm" onclick="confirmEditMember(${i})" title="儲存">✓</button>
+                    <button class="btn-icon-cancel" onclick="cancelEditMember()" title="取消">×</button>
+                </div>
+            `;
+        }
+        return `
+            <div class="family-member-edit-item">
+                <span>${m.name}</span>
+                <div class="family-member-edit-actions">
+                    <button class="btn-icon-edit" onclick="startEditMember(${i})" title="修改姓名">✎</button>
+                    <button class="btn-icon-delete-member" onclick="removeEditingMember(${i})" title="刪除">×</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function startEditMember(index) {
+    editingMemberIndex = index;
+    renderEditingMembers();
+    const input = document.getElementById(`edit-member-name-${index}`);
+    if (input) { input.focus(); input.select(); }
+}
+
+function cancelEditMember() {
+    editingMemberIndex = null;
+    renderEditingMembers();
+}
+
+function confirmEditMember(index) {
+    const input = document.getElementById(`edit-member-name-${index}`);
+    const name = input.value.trim();
+    if (!name) { alert('請輸入成員姓名'); return; }
+    
+    editingMembers[index] = { ...editingMembers[index], name };
+    editingMemberIndex = null;
+    renderEditingMembers();
 }
 
 function addEditMember() {
@@ -1626,6 +1765,8 @@ function addEditMember() {
 
 function removeEditingMember(index) {
     editingMembers.splice(index, 1);
+    if (editingMemberIndex === index) editingMemberIndex = null;
+    else if (editingMemberIndex !== null && editingMemberIndex > index) editingMemberIndex--;
     renderEditingMembers();
 }
 
@@ -1672,6 +1813,7 @@ function requestDeleteFamily(familyId) {
 
 // ===== 全域函式 =====
 window.toggleGroup = toggleGroup;
+window.toggleSummarySort = toggleSummarySort;
 window.updateAttendance = updateAttendance;
 window.updateSingleOrder = updateSingleOrder;
 window.addOrder = addOrder;
@@ -1690,4 +1832,7 @@ window.handleInputBlur = handleInputBlur;
 window.openMenuPicker = openMenuPicker;
 window.openFamilyEditor = openFamilyEditor;
 window.removeEditingMember = removeEditingMember;
+window.startEditMember = startEditMember;
+window.cancelEditMember = cancelEditMember;
+window.confirmEditMember = confirmEditMember;
 window.requestDeleteFamily = requestDeleteFamily;
