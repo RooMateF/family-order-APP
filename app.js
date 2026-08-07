@@ -97,7 +97,22 @@ let editMenuItemsOriginal = [];   // 開啟編輯器時的快照，用來比對�
 let editingMenuItemIndex = null;  // 目前正在被行內編輯的品項索引
 let activeSuggestionInput = null;
 
-const wheelColors = ['#4a5568', '#8b7355', '#6b8e5f', '#a0522d', '#708090', '#5d6d7e', '#7d6544', '#5a7a50', '#6a7b8c', '#7a6b5c'];
+// 輪盤配色：從色票裡挑出跟整體木質／墨綠風格搭配、
+// 深淺足夠讓白色文字看得清楚的顏色，冷暖交錯排列
+const wheelColors = [
+    '#92513b', // Redwood Deck 磚紅
+    '#6c7878', // Weathered Blue 風化藍灰
+    '#6e6848', // Wynmoor 橄欖
+    '#724e38', // Sierra Brick 深棕
+    '#556f56', // Green Shutter 墨綠
+    '#88593d', // Chicago Brick 紅磚棕
+    '#697f7d', // Teal Haze 青灰
+    '#825f3f', // Rustic Brown 棕
+    '#666b4b', // Pine Needle 松針綠
+    '#65493d', // Root Brown 深褐
+    '#525858', // Concord Blue 藍灰
+    '#3c493f'  // Forest Floor 森林綠
+];
 
 // ===== DOM =====
 const screens = {
@@ -115,7 +130,8 @@ const modals = {
     superAdmin: document.getElementById('super-admin-modal'),
     summary: document.getElementById('summary-modal'),
     family: document.getElementById('family-modal'),
-    menuView: document.getElementById('menu-view-modal')
+    menuView: document.getElementById('menu-view-modal'),
+    menuPicker: document.getElementById('menu-picker-modal')
 };
 
 function showScreen(name) {
@@ -170,6 +186,20 @@ function setupEventListeners() {
     document.getElementById('view-menu-btn').addEventListener('click', showMenuView);
     document.getElementById('close-menu-view').addEventListener('click', () => hideModal('menuView'));
     
+    document.getElementById('close-menu-picker').addEventListener('click', () => hideModal('menuPicker'));
+    const pickerSearch = document.getElementById('menu-picker-search');
+    if (pickerSearch) pickerSearch.addEventListener('input', () => renderMenuPickerList(pickerSearch.value));
+    const pickerContent = document.getElementById('menu-picker-content');
+    if (pickerContent) {
+        pickerContent.addEventListener('click', (e) => {
+            const item = e.target.closest('.menu-picker-item');
+            if (!item) return;
+            const name = item.dataset.name || '';
+            const price = parseInt(item.dataset.price) || 0;
+            selectMenuPickerItem(name, price);
+        });
+    }
+    
     document.getElementById('add-wheel-option').addEventListener('click', addWheelOption);
     document.getElementById('wheel-new-option').addEventListener('keypress', (e) => { if (e.key === 'Enter') { e.preventDefault(); addWheelOption(); } });
     document.getElementById('spin-wheel-btn').addEventListener('click', spinWheel);
@@ -213,11 +243,18 @@ async function loadGatherings() {
     try {
         const snapshot = await db.collection('gatherings').where('status', '==', 'active').orderBy('createdAt', 'desc').get();
         if (snapshot.empty) {
-            listEl.innerHTML = '<p class="empty-message">目前沒有進行中的聚餐<br><span>點擊上方按鈕建立一個吧</span></p>';
+            listEl.innerHTML = '<p class="empty-message">目前沒有進行中的聚餐<br><span>點擊下方按鈕建立一個吧</span></p>';
             return;
         }
+        // 點餐中的聚餐永遠排在已結束的聚餐上面；同一組內維持原本建立時間新到舊的排序
+        // （Array.sort 是穩定排序，所以群組內的相對順序不會被打亂）
+        const docs = snapshot.docs.slice().sort((a, b) => {
+            const aClosed = a.data().orderStatus === 'closed' ? 1 : 0;
+            const bClosed = b.data().orderStatus === 'closed' ? 1 : 0;
+            return aClosed - bClosed;
+        });
         listEl.innerHTML = '';
-        snapshot.forEach(doc => listEl.appendChild(createGatheringCard(doc.id, doc.data(), false)));
+        docs.forEach(doc => listEl.appendChild(createGatheringCard(doc.id, doc.data(), false)));
     } catch (error) {
         console.error('載入失敗:', error);
         listEl.innerHTML = '<p class="empty-message">載入失敗，請重新整理</p>';
@@ -425,6 +462,7 @@ function renderMember(member, attendees, orders, canEdit) {
                             ${attending && canEdit ? '' : 'disabled'}
                             data-member-id="${memberId}" data-index="${i}"
                             onblur="updateSingleOrder('${memberId}', ${i}, 'price', this.value)">
+                        ${currentMenus.length > 0 ? `<button type="button" class="btn-pick-menu" onclick="openMenuPicker('${memberId}', ${i})" ${attending && canEdit ? '' : 'disabled'} title="從菜單選擇">🍽</button>` : ''}
                         ${display.length > 1 ? `<button class="btn-remove-order" onclick="removeOrder('${memberId}', ${i})" ${canEdit ? '' : 'disabled'}>×</button>` : ''}
                     </div>
                 `).join('')}
@@ -497,7 +535,7 @@ function showMenuSuggestions(input) {
     // 使用 data 屬性存儲資料
     suggestions.innerHTML = matches.slice(0, 10).map(item => `
         <div class="menu-suggestion-item" data-name="${item.name.replace(/"/g, '&quot;')}" data-price="${item.price || 0}">
-            <span>${item.name}</span>
+            <span class="menu-suggestion-name">${item.name}</span>
             ${item.price ? `<span class="menu-suggestion-price">$${item.price}</span>` : ''}
         </div>
     `).join('');
@@ -572,6 +610,8 @@ function handleInputBlur(input, memberId, index) {
 }
 
 // 初始化選單事件監聽
+let suggestionPointerStart = null;  // 記錄按下選單項目當下的座標，用來判斷是「點選」還是「滑動捲軸」
+
 function initMenuSuggestionEvents() {
     // 點擊選單外部時關閉（但排除選單本身和輸入框）
     document.addEventListener('pointerdown', (e) => {
@@ -586,10 +626,25 @@ function initMenuSuggestionEvents() {
         }
     }, { capture: true });
     
-    // 在選單上點擊時選取項目（使用 pointerdown 避免 blur 先觸發）
+    // 選單項目：先在 pointerdown 記錄起始位置，等 pointerup 時手指幾乎沒移動才算「點選」，
+    // 避免使用者想在選單裡滑動捲軸時，手指一碰到項目就被誤觸選走
     document.addEventListener('pointerdown', (e) => {
         const item = e.target.closest('.menu-suggestion-item');
-        if (!item) return;
+        if (!item) { suggestionPointerStart = null; return; }
+        suggestionPointerStart = { x: e.clientX, y: e.clientY, item };
+    }, { capture: true });
+    
+    document.addEventListener('pointerup', (e) => {
+        if (!suggestionPointerStart) return;
+        const { x, y, item } = suggestionPointerStart;
+        suggestionPointerStart = null;
+        
+        const movedX = Math.abs(e.clientX - x);
+        const movedY = Math.abs(e.clientY - y);
+        if (movedX > 10 || movedY > 10) return;  // 移動超過門檻，視為捲動手勢，不當作點選
+        
+        // 手指放開時要還在同一個項目上才算數（避免按下後滑到別的項目上放開）
+        if (e.target.closest('.menu-suggestion-item') !== item) return;
         
         e.preventDefault();  // 阻止 blur 事件
         e.stopPropagation();
@@ -598,6 +653,9 @@ function initMenuSuggestionEvents() {
         const price = parseInt(item.dataset.price) || 0;
         selectSuggestion(name, price);
     }, { capture: true });
+    
+    // 手指離開螢幕範圍或手勢被中斷時，重置狀態
+    document.addEventListener('pointercancel', () => { suggestionPointerStart = null; }, { capture: true });
 }
 
 // ===== 資料操作 - 使用整個物件更新避免中文路徑問題 =====
@@ -870,6 +928,70 @@ function showMenuView() {
     showModal('menuView');
 }
 
+// ===== 選餐點視窗（獨立彈出畫面，點擊每個人的餐點時可以打開）=====
+let pickerTargetMemberId = null;
+let pickerTargetIndex = null;
+
+function openMenuPicker(memberId, index) {
+    if (currentMenus.length === 0) return;  // 沒有載入菜單時不開啟
+    
+    pickerTargetMemberId = memberId;
+    pickerTargetIndex = index;
+    
+    const searchInput = document.getElementById('menu-picker-search');
+    if (searchInput) searchInput.value = '';
+    
+    renderMenuPickerList('');
+    showModal('menuPicker');
+    
+    if (searchInput) setTimeout(() => searchInput.focus(), 100);
+}
+
+function renderMenuPickerList(filter) {
+    const content = document.getElementById('menu-picker-content');
+    const q = (filter || '').trim().toLowerCase();
+    
+    let html = '';
+    currentMenus.forEach(menu => {
+        const items = (menu.items || []).filter(item => !q || item.name.toLowerCase().includes(q));
+        if (items.length === 0) return;
+        html += `<div class="menu-view-category">${menu.name}</div>`;
+        items.forEach(item => {
+            html += `
+                <div class="menu-picker-item" data-name="${item.name.replace(/"/g, '&quot;')}" data-price="${item.price || 0}">
+                    <span class="menu-picker-item-name">${item.name}</span>
+                    <span class="menu-picker-item-price">${item.price ? '$' + item.price : '-'}</span>
+                </div>
+            `;
+        });
+    });
+    
+    content.innerHTML = html || '<p class="empty-message">找不到符合的餐點</p>';
+}
+
+function selectMenuPickerItem(name, price) {
+    if (!pickerTargetMemberId || pickerTargetIndex === null) return;
+    const memberId = pickerTargetMemberId;
+    const index = pickerTargetIndex;
+    
+    skipNextRender = true;  // 防止 Firestore 更新覆蓋輸入框
+    
+    // 直接更新畫面上的輸入框，讓使用者立即看到結果
+    const nameInput = document.querySelector(`input.order-input[data-member-id="${memberId}"][data-index="${index}"]`);
+    const priceInputEl = document.querySelector(`input.order-price[data-member-id="${memberId}"][data-index="${index}"]`);
+    if (nameInput) nameInput.value = name;
+    if (priceInputEl) priceInputEl.value = price;
+    
+    updateSingleOrder(memberId, index, 'name', name);
+    updateSingleOrder(memberId, index, 'price', price);
+    
+    hideModal('menuPicker');
+    pickerTargetMemberId = null;
+    pickerTargetIndex = null;
+    
+    setTimeout(() => { skipNextRender = false; }, 500);
+}
+
 // ===== 輪盤（全域共用，使用獨立的 Firestore document）=====
 let wheelUnsubscribe = null;
 
@@ -989,7 +1111,7 @@ function drawWheel(rotation = 0) {
         ctx.arc(center, center, radius, 0, Math.PI * 2);
         ctx.fill();
         ctx.fillStyle = '#9a9285';
-        ctx.font = '14px "Noto Serif TC"';
+        ctx.font = '14px "Huninn", "Noto Sans TC", sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText('請新增選項', center, center);
         return;
@@ -997,6 +1119,11 @@ function drawWheel(rotation = 0) {
     
     const n = wheelOptions.length;
     const arc = (Math.PI * 2) / n;
+    
+    // 選項越多，扇形越窄，字體跟可顯示字數也要跟著縮小，
+    // 避免文字寬度超過扇形本身，導致視覺上「超框」
+    const fontSize = n <= 6 ? 13 : n <= 10 ? 12 : n <= 14 ? 11 : 10;
+    const maxChars = n <= 6 ? 8 : n <= 10 ? 6 : n <= 14 ? 5 : 4;
     
     ctx.save();
     ctx.translate(center, center);
@@ -1015,14 +1142,25 @@ function drawWheel(rotation = 0) {
         ctx.lineWidth = 2;
         ctx.stroke();
         
+        // 用扇形本身的路徑夾住文字繪製範圍：
+        // 就算文字量測誤差或字型在不同手機上寬度不同，也不可能畫到扇形外面
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, radius, angle, angle + arc);
+        ctx.closePath();
+        ctx.clip();
+        
         ctx.save();
         ctx.rotate(angle + arc / 2);
         ctx.textAlign = 'right';
         ctx.fillStyle = '#fdfcfa';
-        ctx.font = '500 13px "Noto Serif TC"';
-        const text = wheelOptions[i].length > 8 ? wheelOptions[i].slice(0, 8) + '...' : wheelOptions[i];
+        ctx.font = `500 ${fontSize}px "Huninn", "Noto Sans TC", sans-serif`;
+        const text = wheelOptions[i].length > maxChars ? wheelOptions[i].slice(0, maxChars) + '...' : wheelOptions[i];
         ctx.fillText(text, radius - 15, 5);
         ctx.restore();
+        
+        ctx.restore();  // 解除扇形裁切
     }
     
     ctx.restore();
@@ -1549,6 +1687,7 @@ window.confirmEditMenuItem = confirmEditMenuItem;
 window.showMenuSuggestions = showMenuSuggestions;
 window.selectSuggestion = selectSuggestion;
 window.handleInputBlur = handleInputBlur;
+window.openMenuPicker = openMenuPicker;
 window.openFamilyEditor = openFamilyEditor;
 window.removeEditingMember = removeEditingMember;
 window.requestDeleteFamily = requestDeleteFamily;

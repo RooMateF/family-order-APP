@@ -7,7 +7,7 @@
     <link rel="stylesheet" href="style.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Noto+Serif+TC:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Huninn&family=Noto+Sans+TC:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 </head>
 <body>
     <div class="app-container">
@@ -19,13 +19,12 @@
                 <p class="app-subtitle">家族聚餐點餐系統</p>
             </header>
             
-            <button class="btn btn-primary btn-large" id="create-gathering-btn">建立新聚餐</button>
-            
             <div class="section">
                 <h2 class="section-title">進行中的聚餐</h2>
                 <div id="gathering-list" class="gathering-list">
-                    <p class="empty-message">目前沒有進行中的聚餐<br><span>點擊上方按鈕建立一個吧</span></p>
+                    <p class="empty-message">目前沒有進行中的聚餐<br><span>點擊下方按鈕建立一個吧</span></p>
                 </div>
+                <button class="btn btn-ghost btn-create-gathering" id="create-gathering-btn">＋ 建立新聚餐</button>
             </div>
 
             <div class="section">
@@ -40,7 +39,9 @@
                     </div>
                     <div class="wheel-container">
                         <div class="wheel-pointer"></div>
-                        <canvas id="wheel-canvas" width="280" height="280"></canvas>
+                        <div class="wheel-canvas-wrap">
+                            <canvas id="wheel-canvas" width="280" height="280"></canvas>
+                        </div>
                     </div>
                     <button class="btn btn-primary btn-large" id="spin-wheel-btn">轉動輪盤</button>
                     <div id="wheel-result" class="wheel-result"></div>
@@ -233,6 +234,18 @@
                 <div id="menu-view-content" class="menu-view-content"></div>
                 <div class="form-actions">
                     <button class="btn btn-primary" id="close-menu-view">關閉</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- 選餐點 Modal（點擊個人餐點旁的 🍽 按鈕開啟） -->
+        <div id="menu-picker-modal" class="modal">
+            <div class="modal-content modal-large">
+                <div class="modal-header"><h2>選擇餐點</h2></div>
+                <input type="text" id="menu-picker-search" class="menu-picker-search" placeholder="搜尋餐點...">
+                <div id="menu-picker-content" class="menu-view-content menu-picker-content"></div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-ghost" id="close-menu-picker">取消</button>
                 </div>
             </div>
         </div>
