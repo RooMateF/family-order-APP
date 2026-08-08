@@ -154,6 +154,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 function setupEventListeners() {
     document.getElementById('create-gathering-btn').addEventListener('click', () => {
         document.getElementById('gathering-date').valueAsDate = new Date();
+        updateFamilySelect();
         updateMenuSelect();
         showModal('create');
     });
@@ -330,20 +331,24 @@ async function createGathering(e) {
     const date = document.getElementById('gathering-date').value;
     const restaurant = document.getElementById('gathering-restaurant').value.trim();
     const menuIds = getSelectedMenuIds();  // 改成取得多個菜單 ID
+    const familyGroupIds = getSelectedFamilyGroupIds();  // 這次聚餐要參加的家庭群組
     
     if (!name || !date) return alert('請填寫聚餐名稱和日期');
+    if (familyGroupIds.length === 0) return alert('請至少勾選一個家庭群組');
     
     try {
         await db.collection('gatherings').add({
             name, date, restaurant, menuIds,  // 改成 menuIds 陣列
+            familyGroupIds,  // 這場聚餐開放給哪些家庭群組參加
             status: 'active', orderStatus: 'open',
             attendees: {}, orders: {},
             createdAt: firebase.firestore.FieldValue.serverTimestamp()
         });
         hideModal('create');
         document.getElementById('create-form').reset();
-        // 清除 checkbox 勾選
+        // 清除 checkbox 勾選，並把家庭群組勾選恢復成預設全選狀態
         document.querySelectorAll('#gathering-menu-checkboxes input[type="checkbox"]').forEach(cb => cb.checked = false);
+        updateFamilySelect();
         loadGatherings();
     } catch (e) { console.error('建立失敗:', e); alert('建立失敗'); }
 }
@@ -403,7 +408,14 @@ function renderFamilyGroups(attendees, orders, isClosed) {
     container.innerHTML = '';
     const canEdit = !isClosed || isSuperAdmin;
     
-    familyGroups.forEach(group => {
+    // 只顯示這場聚餐當初勾選要參加的家庭群組；
+    // 舊資料沒有這個欄位的話，維持原本「顯示所有家庭」的行為，避免既有聚餐被影響
+    const selectedIds = currentGatheringData && currentGatheringData.familyGroupIds;
+    const groupsToShow = Array.isArray(selectedIds)
+        ? familyGroups.filter(g => selectedIds.includes(g.id))
+        : familyGroups;
+    
+    groupsToShow.forEach(group => {
         const el = document.createElement('div');
         el.className = 'family-group' + (expandedGroups.has(group.id) ? ' expanded' : '');
         el.id = `group-${group.id}`;
@@ -800,7 +812,13 @@ async function summarizeOrders() {
     const memberDetails = [];
     const familyTotals = {};
     
-    familyGroups.forEach(g => {
+    // 統計時也只看這場聚餐當初勾選參加的家庭群組（舊資料沒有這欄位就維持看全部）
+    const selectedIds = data.familyGroupIds;
+    const groupsToCount = Array.isArray(selectedIds)
+        ? familyGroups.filter(g => selectedIds.includes(g.id))
+        : familyGroups;
+    
+    groupsToCount.forEach(g => {
         familyTotals[g.name] = 0;
         g.members.forEach(member => {
             const memberId = member.id;
@@ -912,7 +930,12 @@ function copySummary() {
     const items = [];
     let grandTotal = 0;
     
-    familyGroups.forEach(g => {
+    const selectedIds = data.familyGroupIds;
+    const groupsToCount = Array.isArray(selectedIds)
+        ? familyGroups.filter(g => selectedIds.includes(g.id))
+        : familyGroups;
+    
+    groupsToCount.forEach(g => {
         g.members.forEach(member => {
             if (attendees[member.id]) {
                 const arr = orders[member.id] || [];
@@ -1374,6 +1397,27 @@ function updateMenuSelect() {
 
 function getSelectedMenuIds() {
     const checkboxes = document.querySelectorAll('#gathering-menu-checkboxes input[type="checkbox"]:checked');
+    return Array.from(checkboxes).map(cb => cb.value);
+}
+
+// 建立新聚餐時，先勾選這次要參加的家庭群組
+function updateFamilySelect() {
+    const container = document.getElementById('gathering-family-checkboxes');
+    if (familyGroups.length === 0) {
+        container.innerHTML = '<p style="color: var(--text-light); font-size: var(--fs-sm);">尚無家庭資料，請先到管理員介面新增</p>';
+        return;
+    }
+    // 預設全部勾選（跟以往「所有家庭都會出現」的行為一致），需要的話再手動取消勾選
+    container.innerHTML = familyGroups.map(g => `
+        <div class="menu-checkbox-item">
+            <input type="checkbox" id="family-cb-${g.id}" value="${g.id}" checked>
+            <label for="family-cb-${g.id}">${g.name}</label>
+        </div>
+    `).join('');
+}
+
+function getSelectedFamilyGroupIds() {
+    const checkboxes = document.querySelectorAll('#gathering-family-checkboxes input[type="checkbox"]:checked');
     return Array.from(checkboxes).map(cb => cb.value);
 }
 
