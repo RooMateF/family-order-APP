@@ -218,6 +218,7 @@ function setupEventListeners() {
     document.getElementById('add-menu-item').addEventListener('click', addMenuItem);
     document.getElementById('new-item-name').addEventListener('keypress', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMenuItem(); } });
     document.getElementById('save-menu-btn').addEventListener('click', saveMenu);
+    document.getElementById('bulk-adjust-btn').addEventListener('click', bulkAdjustMenuPrices);
     
     Object.values(modals).forEach(modal => {
         if (modal) modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('active'); });
@@ -1543,6 +1544,27 @@ function addMenuItem() {
     nameInput.focus();
 }
 
+// 批次調價：所有價格大於 0 的品項加上（或減去）指定金額，0 元／未填價格的品項（例如附餐）不動
+function bulkAdjustMenuPrices() {
+    const input = document.getElementById('bulk-adjust-amount');
+    const amount = parseInt(input.value);
+    if (isNaN(amount) || amount === 0) return alert('請輸入要調整的金額，例如 20 或 -10');
+
+    const targets = editMenuItems.filter(item => item.price && item.price > 0);
+    if (targets.length === 0) return alert('這份菜單沒有可以調價的品項');
+
+    const skipped = editMenuItems.length - targets.length;
+    if (!confirm(`將 ${targets.length} 個品項的價格${amount > 0 ? '上調' : '下調'} $${Math.abs(amount)}` +
+                 `${skipped > 0 ? `（${skipped} 個 0 元／未標價品項不動）` : ''}，確定嗎？\n\n按下「儲存菜單」後才會正式生效。`)) return;
+
+    editMenuItems = editMenuItems.map(item =>
+        item.price && item.price > 0 ? { ...item, price: Math.max(0, item.price + amount) } : item
+    );
+    editingMenuItemIndex = null;
+    input.value = '';
+    renderEditMenuItems();
+}
+
 function removeEditMenuItem(index) {
     editMenuItems.splice(index, 1);
     if (editingMenuItemIndex === index) editingMenuItemIndex = null;
@@ -1553,7 +1575,34 @@ function removeEditMenuItem(index) {
 async function saveMenu() {
     const name = document.getElementById('menu-name-input').value.trim();
     if (!name) return alert('請輸入菜單名稱');
-    
+
+    // 儲存前先把「還沒按確認」的內容一併收進來，避免最後一筆被漏掉：
+    // 1) 正在行內編輯、還沒按 ✓ 的品項
+    if (editingMenuItemIndex !== null) {
+        const nameEl = document.getElementById(`edit-item-name-${editingMenuItemIndex}`);
+        const priceEl = document.getElementById(`edit-item-price-${editingMenuItemIndex}`);
+        if (nameEl && nameEl.value.trim()) {
+            editMenuItems[editingMenuItemIndex] = {
+                ...editMenuItems[editingMenuItemIndex],
+                name: nameEl.value.trim(),
+                price: priceEl && priceEl.value !== '' ? parseInt(priceEl.value) : null
+            };
+        }
+        editingMenuItemIndex = null;
+    }
+    // 2) 已經打好名稱、但還沒按「新增餐點」的新品項
+    const pendingName = document.getElementById('new-item-name').value.trim();
+    if (pendingName) {
+        const pendingPriceVal = document.getElementById('new-item-price').value;
+        editMenuItems.push({
+            id: generateMenuItemId(),
+            name: pendingName,
+            price: pendingPriceVal ? parseInt(pendingPriceVal) : null
+        });
+        document.getElementById('new-item-name').value = '';
+        document.getElementById('new-item-price').value = '';
+    }
+
     // 找出價格或名稱有變動的品項（用 id 比對開啟編輯器時的快照）
     const changedItems = [];
     editMenuItems.forEach(item => {

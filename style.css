@@ -1087,3 +1087,23 @@ body::before {
     color: var(--accent-wood);
     white-space: nowrap;
 }
+
+/* ===== 菜單批次調價 ===== */
+.menu-bulk-adjust {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    background: var(--bg-secondary);
+    border-radius: var(--radius-sm);
+}
+.menu-bulk-label { font-size: var(--fs-sm); font-weight: 700; white-space: nowrap; }
+.menu-bulk-adjust input {
+    flex: 1; min-width: 0;
+    padding: 8px 10px;
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-sm);
+    font-family: inherit; font-size: var(--fs-base);
+    background: var(--bg-card);
+}
