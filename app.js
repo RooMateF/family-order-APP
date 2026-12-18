@@ -79,6 +79,15 @@ function generateFamilyId() {
     return 'family' + (maxNum + 1);
 }
 
+// 把文字安全地放進 HTML（餐點或名字含有 " < & 等符號時不會弄壞畫面）
+function esc(v) {
+    return String(v == null ? '' : v)
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+// 價格顯示：0 要顯示成 0（附餐），沒填才是空白
+function priceVal(p) { return (p === 0 || p) ? p : ''; }
+
 // ===== 全域變數 =====
 let currentGatheringId = null;
 let currentGatheringData = null;
@@ -147,6 +156,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     await loadFamilyGroups();  // 先載入家庭成員
     loadGatherings();
     loadMenus();
+    watchMenus();
     initWheel();
     setupEventListeners();
 });
@@ -176,7 +186,7 @@ function setupEventListeners() {
     document.getElementById('clear-forced-result').addEventListener('click', clearForcedResult);
     
     document.getElementById('back-to-home').addEventListener('click', () => {
-        if (unsubscribe) unsubscribe();
+        if (unsubscribe) { unsubscribe(); unsubscribe = null; }
         expandedGroups.clear();
         showScreen('home');
         loadGatherings();
@@ -287,10 +297,10 @@ function createGatheringCard(id, data, isAdmin) {
     
     card.innerHTML = `
         <div class="gathering-card-header">
-            <div class="gathering-card-title">${data.name}</div>
+            <div class="gathering-card-title">${esc(data.name)}</div>
             ${isClosed ? '<span class="status-badge closed">已結單</span>' : ''}
         </div>
-        <div class="gathering-card-info">${data.date}${data.restaurant ? ' · ' + data.restaurant : ''}</div>
+        <div class="gathering-card-info">${esc(data.date)}${data.restaurant ? ' · ' + esc(data.restaurant) : ''}</div>
         <div class="gathering-card-stats">
             <span>${attending} 人參加</span>
             <span>${orderCount} 份餐點</span>
@@ -356,6 +366,7 @@ async function createGathering(e) {
 
 // ===== 聚餐詳情 =====
 function openGathering(id) {
+    if (unsubscribe) { unsubscribe(); unsubscribe = null; }
     currentGatheringId = id;
     showScreen('gathering');
     unsubscribe = db.collection('gatherings').doc(id).onSnapshot(doc => {
@@ -401,7 +412,30 @@ function renderGatheringDetail(data) {
     document.getElementById('total-ordered').textContent = orderCount;
     document.getElementById('total-price').textContent = '$' + totalPrice;
     
+    // 重畫前記住「正在輸入的那一格」，重畫後放回去：
+    // 其他家人同時在點餐時，畫面會即時更新，但不會把你打到一半的字洗掉、也不會收起鍵盤
+    const active = document.activeElement;
+    let keep = null;
+    if (active && (active.classList.contains('order-input') || active.classList.contains('order-price'))) {
+        keep = {
+            cls: active.classList.contains('order-input') ? 'order-input' : 'order-price',
+            memberId: active.dataset.memberId, index: active.dataset.index,
+            value: active.value, start: null, end: null
+        };
+        try { keep.start = active.selectionStart; keep.end = active.selectionEnd; } catch (e) {}
+    }
+    
     renderFamilyGroups(data.attendees || {}, data.orders || {}, isClosed);
+    
+    if (keep) {
+        const el = document.querySelector(`input.${keep.cls}[data-member-id="${keep.memberId}"][data-index="${keep.index}"]`);
+        if (el && !el.disabled) {
+            el.value = keep.value;
+            el.focus({ preventScroll: true });
+            try { if (keep.start !== null) el.setSelectionRange(keep.start, keep.end); } catch (e) {}
+            if (keep.cls === 'order-input') activeSuggestionInput = el;
+        }
+    }
 }
 
 function renderFamilyGroups(attendees, orders, isClosed) {
@@ -431,7 +465,7 @@ function renderFamilyGroups(attendees, orders, isClosed) {
         el.innerHTML = `
             <div class="group-header" onclick="toggleGroup('${group.id}')">
                 <div>
-                    <span class="group-title">${group.name}</span>
+                    <span class="group-title">${esc(group.name)}</span>
                     <span class="group-count">（${count}/${group.members.length}）</span>
                 </div>
                 <span class="group-toggle">▼</span>
@@ -460,7 +494,7 @@ function renderMember(member, attendees, orders, canEdit) {
             <div class="member-row">
                 <input type="checkbox" class="member-checkbox" ${attending ? 'checked' : ''} ${canEdit ? '' : 'disabled'}
                     onchange="updateAttendance('${memberId}', this.checked)">
-                <span class="member-name">${memberName}</span>
+                <span class="member-name">${esc(memberName)}</span>
                 <span class="member-status ${attending ? '' : 'not-attending'}">${attending ? '參加' : '未參加'}</span>
                 ${memberTotal > 0 ? `<span class="member-total">$${memberTotal}</span>` : ''}
             </div>
@@ -469,7 +503,7 @@ function renderMember(member, attendees, orders, canEdit) {
                     <div class="order-item">
                         <div class="order-input-wrapper">
                             <input type="text" class="order-input" placeholder="輸入餐點..." 
-                                value="${o.name || ''}"
+                                value="${esc(o.name)}"
                                 ${attending && canEdit ? '' : 'disabled'} 
                                 data-member-id="${memberId}" data-index="${i}"
                                 oninput="showMenuSuggestions(this)"
@@ -477,10 +511,10 @@ function renderMember(member, attendees, orders, canEdit) {
                                 onfocus="showMenuSuggestions(this)">
                         </div>
                         <input type="number" class="order-price" placeholder="$" 
-                            value="${o.price || ''}"
+                            value="${priceVal(o.price)}" inputmode="numeric" pattern="[0-9]*"
                             ${attending && canEdit ? '' : 'disabled'}
                             data-member-id="${memberId}" data-index="${i}"
-                            onblur="updateSingleOrder('${memberId}', ${i}, 'price', this.value)">
+                            onblur="handlePriceBlur(this, '${memberId}', ${i})">
                         ${currentMenus.length > 0 ? `<button type="button" class="btn-pick-menu" onclick="openMenuPicker('${memberId}', ${i})" ${attending && canEdit ? '' : 'disabled'} title="從菜單選擇">🍽</button>` : ''}
                         ${display.length > 1 ? `<button class="btn-remove-order" onclick="removeOrder('${memberId}', ${i})" ${canEdit ? '' : 'disabled'}>×</button>` : ''}
                     </div>
@@ -553,8 +587,8 @@ function showMenuSuggestions(input) {
     
     // 使用 data 屬性存儲資料
     suggestions.innerHTML = matches.map(item => `
-        <div class="menu-suggestion-item" data-name="${item.name.replace(/"/g, '&quot;')}" data-price="${item.price || 0}">
-            <span class="menu-suggestion-name">${item.name}</span>
+        <div class="menu-suggestion-item" data-name="${esc(item.name)}" data-price="${item.price || 0}">
+            <span class="menu-suggestion-name">${esc(item.name)}</span>
             ${item.price ? `<span class="menu-suggestion-price">$${item.price}</span>` : ''}
         </div>
     `).join('');
@@ -617,15 +651,27 @@ function selectSuggestion(name, price) {
     }, 800);
 }
 
+// 讀出資料庫裡目前這一筆餐點的內容，用來判斷「值有沒有真的改變」
+function savedOrder(memberId, index) {
+    const arr = (currentGatheringData && currentGatheringData.orders && currentGatheringData.orders[memberId]) || [];
+    return arr[index] || { name: '', price: '' };
+}
+
 function handleInputBlur(input, memberId, index) {
     // 如果剛選擇了選單項目，不處理 blur
     if (suggestionJustSelected) return;
     
     setTimeout(() => {
-        if (!suggestionJustSelected) {
-            updateSingleOrder(memberId, index, 'name', input.value);
-        }
+        if (suggestionJustSelected) return;
+        // 沒有改變就不寫入：避免每次點來點去都觸發整個畫面重畫，把正在輸入的下一格洗掉
+        if ((savedOrder(memberId, index).name || '') === input.value.trim()) return;
+        updateSingleOrder(memberId, index, 'name', input.value);
     }, 100);
+}
+
+function handlePriceBlur(input, memberId, index) {
+    if (String(priceVal(savedOrder(memberId, index).price)) === input.value.trim()) return;
+    updateSingleOrder(memberId, index, 'price', input.value);
 }
 
 // 初始化選單事件監聽
@@ -687,17 +733,29 @@ async function mutateGathering(mutator) {
         await db.runTransaction(async tx => {
             const snap = await tx.get(ref);
             const data = snap.data() || {};
+            // 有人已經按了「結束點餐」，但你的畫面還沒更新 → 不再寫入，避免結單後還被偷偷改掉
+            if (data.orderStatus === 'closed' && !isSuperAdmin) throw new Error('ORDER_CLOSED');
             const orders = data.orders || {};
             const attendees = data.attendees || {};
             mutator(orders, attendees);
             tx.update(ref, { orders, attendees });
         });
     } catch (e) {
+        if (e && e.message === 'ORDER_CLOSED') { alert('這場聚餐已經結單，無法再修改'); return; }
         console.error('更新資料失敗:', e);
+        alert('儲存失敗，請檢查網路後再試一次');
     }
 }
 
 async function updateAttendance(memberId, attending) {
+    if (!attending) {
+        const arr = (currentGatheringData && currentGatheringData.orders && currentGatheringData.orders[memberId]) || [];
+        const has = arr.some(o => o && o.name && String(o.name).trim());
+        if (has && !confirm(`取消「${memberNameById[memberId] || ''}」的參加，會一併清除已點的餐點，確定嗎？`)) {
+            renderGatheringDetail(currentGatheringData);  // 把勾勾還原
+            return;
+        }
+    }
     await mutateGathering((orders, attendees) => {
         attendees[memberId] = attending;
         if (!attending) {
@@ -857,8 +915,8 @@ function renderSummary() {
             <div class="summary-section-header">
                 <h3>餐點統計</h3>
                 <div class="summary-sort-toggle">
-                    <button class="summary-sort-btn ${summarySortDir === 'desc' ? 'active' : ''}" onclick="toggleSummarySort('desc')">貴到便宜</button>
-                    <button class="summary-sort-btn ${summarySortDir === 'asc' ? 'active' : ''}" onclick="toggleSummarySort('asc')">便宜到貴</button>
+                    <button class="summary-sort-btn ${summarySortDir === 'desc' ? 'active' : ''}" onclick="toggleSummarySort('desc')" title="貴到便宜" aria-label="貴到便宜"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="14" height="2.4" rx="1.2"/><rect x="3" y="8.8" width="10" height="2.4" rx="1.2"/><rect x="3" y="13.6" width="6" height="2.4" rx="1.2"/></svg></button>
+                    <button class="summary-sort-btn ${summarySortDir === 'asc' ? 'active' : ''}" onclick="toggleSummarySort('asc')" title="便宜到貴" aria-label="便宜到貴"><svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="3" y="4" width="6" height="2.4" rx="1.2"/><rect x="3" y="8.8" width="10" height="2.4" rx="1.2"/><rect x="3" y="13.6" width="14" height="2.4" rx="1.2"/></svg></button>
                 </div>
             </div>`;
     sorted.forEach(i => {
@@ -912,7 +970,7 @@ function copySummary() {
             if (attendees[member.id]) {
                 const arr = orders[member.id] || [];
                 arr.filter(o => o && o.name && o.name.trim()).forEach(o => {
-                    items.push(o.name.trim());
+                    items.push({ name: o.name.trim(), price: o.price || 0 });
                     grandTotal += parseInt(o.price) || 0;
                 });
             }
@@ -920,7 +978,7 @@ function copySummary() {
     });
     
     // 複製結果時，餐點順序跟畫面上目前選擇的排序方式（貴到便宜／便宜到貴）保持一致
-    const grouped = simpleSummarize(items.map(name => ({ name, price: 0 }))).sort((a, b) =>
+    const grouped = simpleSummarize(items).sort((a, b) =>
         summarySortDir === 'desc' ? b.totalPrice - a.totalPrice : a.totalPrice - b.totalPrice
     );
     let text = `${data.name}\n${data.date}${data.restaurant ? ' · ' + data.restaurant : ''}\n\n餐點統計：\n`;
@@ -990,8 +1048,8 @@ function renderMenuPickerList(filter) {
         html += `<div class="menu-view-category">${menu.name}</div>`;
         items.forEach(item => {
             html += `
-                <div class="menu-picker-item" data-name="${item.name.replace(/"/g, '&quot;')}" data-price="${item.price || 0}">
-                    <span class="menu-picker-item-name">${item.name}</span>
+                <div class="menu-picker-item" data-name="${esc(item.name)}" data-price="${item.price || 0}">
+                    <span class="menu-picker-item-name">${esc(item.name)}</span>
                     <span class="menu-picker-item-price">${item.price ? '$' + item.price : '-'}</span>
                 </div>
             `;
@@ -1352,6 +1410,19 @@ async function loadMenus() {
     }
 }
 
+// 即時監聽菜單：有人改了菜單或價格，其他人的畫面（下拉選單、🍽 視窗）不用重新整理就會更新
+function watchMenus() {
+    db.collection('menus').orderBy('createdAt', 'desc').onSnapshot(snapshot => {
+        menus = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        if (currentGatheringData) {
+            const ids = currentGatheringData.menuIds || (currentGatheringData.menuId ? [currentGatheringData.menuId] : []);
+            currentMenus = ids.map(id => menus.find(m => m.id === id)).filter(Boolean);
+            if (screens.gathering.classList.contains('active')) renderGatheringDetail(currentGatheringData);
+        }
+        if (screens.menu.classList.contains('active')) renderMenuList();
+    }, err => console.error('監聽菜單失敗:', err));
+}
+
 function updateMenuSelect() {
     const container = document.getElementById('gathering-menu-checkboxes');
     if (menus.length === 0) {
@@ -1618,38 +1689,39 @@ async function saveMenu() {
 async function syncMenuChangesToGatherings(menuId, changedItems) {
     try {
         const snap = await db.collection('gatherings').where('status', '==', 'active').get();
-        const updates = [];
+        const jobs = [];
         
         snap.forEach(doc => {
             const data = doc.data();
+            // 已結單的聚餐金額已經定案，不跟著菜單改價
+            if (data.orderStatus === 'closed') return;
             const menuIds = data.menuIds || (data.menuId ? [data.menuId] : []);
             if (!menuIds.includes(menuId)) return;
             
-            const orders = data.orders || {};
-            let changed = false;
-            
-            Object.keys(orders).forEach(memberId => {
-                const arr = orders[memberId];
-                if (!Array.isArray(arr)) return;
-                arr.forEach(o => {
-                    if (!o || !o.name) return;
-                    const match = changedItems.find(c => c.oldName === o.name);
-                    if (match) {
-                        o.name = match.newName;
-                        o.price = match.newPrice !== null ? match.newPrice : '';
-                        changed = true;
-                    }
+            // 每場聚餐用 transaction 改，避免改價的同時有人在點餐而互相蓋掉
+            const ref = db.collection('gatherings').doc(doc.id);
+            jobs.push(db.runTransaction(async tx => {
+                const fresh = (await tx.get(ref)).data() || {};
+                if (fresh.orderStatus === 'closed') return;
+                const orders = fresh.orders || {};
+                let changed = false;
+                Object.values(orders).forEach(arr => {
+                    if (!Array.isArray(arr)) return;
+                    arr.forEach(o => {
+                        if (!o || !o.name) return;
+                        const match = changedItems.find(c => c.oldName === o.name);
+                        if (match) {
+                            o.name = match.newName;
+                            o.price = match.newPrice !== null ? match.newPrice : '';
+                            changed = true;
+                        }
+                    });
                 });
-            });
-            
-            if (changed) {
-                updates.push(db.collection('gatherings').doc(doc.id).update({ orders: orders }));
-            }
+                if (changed) tx.update(ref, { orders });
+            }));
         });
         
-        if (updates.length > 0) {
-            await Promise.all(updates);
-        }
+        await Promise.all(jobs);
     } catch (e) {
         console.error('同步點餐資料失敗:', e);
         alert('菜單已儲存，但同步更新進行中的點餐時發生錯誤：' + e.message);
