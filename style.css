@@ -1110,3 +1110,27 @@ body::before {
     background: var(--bg-card);
 }
 .summary-sort-btn svg { fill: currentColor; display: block; }
+
+/* ===== 菜單表格匯入／匯出 ===== */
+.menu-io-row { display: flex; gap: 8px; margin-bottom: 10px; }
+.menu-io-row .btn { flex: 1; }
+.import-file-label { margin-bottom: 10px; cursor: pointer; }
+.menu-import-text {
+    width: 100%; padding: 10px 12px;
+    border: 1px solid var(--border-color); border-radius: var(--radius-sm);
+    font-family: inherit; font-size: var(--fs-base); line-height: 1.6;
+    background: var(--bg-primary); resize: vertical;
+}
+.menu-import-text:focus { outline: none; border-color: var(--accent-ink); }
+.import-mode { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 10px 0; font-size: var(--fs-sm); }
+.import-mode label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.menu-import-preview { max-height: 34vh; overflow-y: auto; }
+.menu-import-preview:empty { display: none; }
+.import-summary { font-size: var(--fs-sm); font-weight: 700; color: var(--accent-wood); padding: 6px 0; border-bottom: 1px solid var(--border-color); }
+.import-row { display: flex; align-items: center; gap: 8px; padding: 8px 0; border-bottom: 1px dashed var(--border-color); }
+.import-row:last-child { border-bottom: none; }
+.import-name { flex: 1; min-width: 0; }
+.import-price { font-weight: 600; color: var(--accent-wood); white-space: nowrap; }
+.import-tag { font-size: var(--fs-xs); font-weight: 700; padding: 1px 6px; border-radius: var(--radius-sm); white-space: nowrap; }
+.import-tag.new { background: rgba(107, 142, 95, 0.15); color: var(--accent-bamboo); }
+.import-tag.changed { color: var(--text-light); }

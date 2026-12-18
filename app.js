@@ -141,7 +141,8 @@ const modals = {
     family: document.getElementById('family-modal'),
     menuView: document.getElementById('menu-view-modal'),
     menuPicker: document.getElementById('menu-picker-modal'),
-    wheelMenu: document.getElementById('wheel-menu-modal')
+    wheelMenu: document.getElementById('wheel-menu-modal'),
+    menuImport: document.getElementById('menu-import-modal')
 };
 
 function showScreen(name) {
@@ -229,6 +230,13 @@ function setupEventListeners() {
     document.getElementById('new-item-name').addEventListener('keypress', (e) => { if (e.key === 'Enter') { e.preventDefault(); addMenuItem(); } });
     document.getElementById('save-menu-btn').addEventListener('click', saveMenu);
     document.getElementById('bulk-adjust-btn').addEventListener('click', bulkAdjustMenuPrices);
+    document.getElementById('menu-import-btn').addEventListener('click', openMenuImport);
+    document.getElementById('menu-export-btn').addEventListener('click', exportMenuCsv);
+    document.getElementById('cancel-menu-import').addEventListener('click', () => hideModal('menuImport'));
+    document.getElementById('confirm-menu-import').addEventListener('click', applyMenuImport);
+    document.getElementById('menu-import-file').addEventListener('change', handleMenuImportFile);
+    document.getElementById('menu-import-text').addEventListener('input', e => setImportRows(parseMenuRows(textToRows(e.target.value))));
+    document.querySelectorAll('input[name="import-mode"]').forEach(r => r.addEventListener('change', () => renderImportPreview()));
     
     Object.values(modals).forEach(modal => {
         if (modal) modal.addEventListener('click', (e) => { if (e.target === modal) modal.classList.remove('active'); });
@@ -1604,6 +1612,167 @@ function bulkAdjustMenuPrices() {
     editingMenuItemIndex = null;
     input.value = '';
     renderEditMenuItems();
+}
+
+// ===== 菜單表格匯入／匯出 =====
+let importRows = [];
+
+function openMenuImport() {
+    importRows = [];
+    document.getElementById('menu-import-text').value = '';
+    document.getElementById('menu-import-file').value = '';
+    // 新菜單預設「取代」，已有品項也預設取代（同名品項會保留，改價會同步到進行中的點餐）
+    document.querySelector('input[name="import-mode"][value="replace"]').checked = true;
+    renderImportPreview();
+    showModal('menuImport');
+}
+
+// 文字 → 二維陣列：Excel／試算表複製貼上是 Tab 分隔，CSV 是逗號分隔（支援雙引號）
+function textToRows(text) {
+    text = String(text || '').replace(/^\uFEFF/, '');
+    return text.split(/\r?\n/).map(line => {
+        if (line.includes('\t')) return line.split('\t');
+        const cells = []; let cur = '', q = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (q) {
+                if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+                else if (ch === '"') q = false;
+                else cur += ch;
+            } else if (ch === '"') q = true;
+            else if (ch === ',') { cells.push(cur); cur = ''; }
+            else cur += ch;
+        }
+        cells.push(cur);
+        return cells;
+    });
+}
+
+// 把「NT$380」「$ 1,200」「380元」轉成數字；不是價格就回傳 null
+function parsePriceCell(v) {
+    if (typeof v === 'number') return Math.round(v);
+    const t = String(v == null ? '' : v).replace(/NT\$|NTD|\$|元|,|\s/gi, '');
+    return /^\d+$/.test(t) ? parseInt(t, 10) : null;
+}
+
+// 二維陣列 → [{name, price}]：名稱取第一個「不是價格」的欄位，價格取最後一個數字欄位；
+// 只有一欄時，也能處理「烤雞排燉飯 NT$380」這種整行文字
+function parseMenuRows(rows) {
+    const HEADER = /^(名稱|品名|品項|餐點|菜名|name|item)$/i;
+    const out = new Map();
+    rows.forEach(r => {
+        let cells = (r || []).map(c => (c == null ? '' : c));
+        if (cells.filter(c => String(c).trim() !== '').length === 1) {
+            const m = String(cells.find(c => String(c).trim() !== '')).trim()
+                .match(/^(.*?)[\s:：]*(?:NT\$|\$)?\s*(\d[\d,]*)\s*元?$/i);
+            if (m && m[1].trim()) cells = [m[1], m[2]];
+        }
+        let name = '', price = null;
+        cells.forEach(c => {
+            const p = parsePriceCell(c);
+            if (p !== null) price = p;
+            else if (!name && String(c).trim()) name = String(c).trim();
+        });
+        if (!name || HEADER.test(name)) return;
+        out.set(name, { name, price });   // 同名重複出現時以最後一筆為準
+    });
+    const list = [...out.values()];
+    // 大部分品項都有價格時，沒有價格的那幾行多半是標題（例如「商業午餐 Lunch Special」），直接略過
+    const priced = list.filter(r => r.price !== null);
+    return priced.length >= list.length / 2 ? priced : list;
+}
+
+function setImportRows(rows) { importRows = rows; renderImportPreview(); }
+
+function renderImportPreview() {
+    const box = document.getElementById('menu-import-preview');
+    const btn = document.getElementById('confirm-menu-import');
+    btn.disabled = importRows.length === 0;
+    if (importRows.length === 0) { box.innerHTML = ''; return; }
+    const existing = new Map(editMenuItems.map(i => [String(i.name).trim(), i]));
+    let added = 0, changed = 0;
+    const list = importRows.map(r => {
+        const ex = existing.get(r.name);
+        let tag = '';
+        if (!ex) { added++; tag = '<span class="import-tag new">新</span>'; }
+        else if ((ex.price ?? null) !== (r.price ?? null)) { changed++; tag = `<span class="import-tag changed">$${priceVal(ex.price) === '' ? '-' : ex.price} →</span>`; }
+        return `<div class="import-row"><span class="import-name">${esc(r.name)}</span>${tag}<span class="import-price">${r.price === null ? '未標價' : '$' + r.price}</span></div>`;
+    }).join('');
+    const mode = document.querySelector('input[name="import-mode"]:checked').value;
+    const removed = mode === 'replace' ? editMenuItems.filter(i => !importRows.some(r => r.name === String(i.name).trim())).length : 0;
+    box.innerHTML = `<div class="import-summary">共 ${importRows.length} 項：新增 ${added}、改價 ${changed}${removed ? `、移除 ${removed}` : ''}</div>${list}`;
+}
+
+async function handleMenuImportFile(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    try {
+        if (/\.xlsx?$/i.test(file.name)) {
+            await loadSheetJs();
+            const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+            const rows = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: '' });
+            setImportRows(parseMenuRows(rows));
+        } else {
+            const buf = await file.arrayBuffer();
+            let text;
+            // Excel 在台灣的電腦另存 CSV 常是 Big5 編碼，UTF-8 解不開時自動改用 Big5
+            try { text = new TextDecoder('utf-8', { fatal: true }).decode(buf); }
+            catch (_) { text = new TextDecoder('big5').decode(buf); }
+            setImportRows(parseMenuRows(textToRows(text)));
+        }
+        document.getElementById('menu-import-text').value = '';
+        if (importRows.length === 0) alert('檔案裡找不到餐點，請確認有「名稱」和「價格」兩欄');
+    } catch (err) {
+        console.error('讀取檔案失敗:', err);
+        alert('讀取檔案失敗：' + err.message);
+    }
+}
+
+function loadSheetJs() {
+    if (window.XLSX) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+        const sc = document.createElement('script');
+        sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
+        sc.onload = resolve;
+        sc.onerror = () => reject(new Error('無法載入 Excel 讀取工具，請改用 CSV 或直接貼上'));
+        document.head.appendChild(sc);
+    });
+}
+
+function applyMenuImport() {
+    if (importRows.length === 0) return;
+    const mode = document.querySelector('input[name="import-mode"]:checked').value;
+    // 同名品項沿用原本的 id，這樣「儲存菜單」時改過的價格會同步到進行中的點餐
+    const byName = new Map(editMenuItems.map(i => [String(i.name).trim(), i]));
+    if (mode === 'replace') {
+        editMenuItems = importRows.map(r => {
+            const ex = byName.get(r.name);
+            return ex ? { ...ex, name: r.name, price: r.price } : { id: generateMenuItemId(), name: r.name, price: r.price };
+        });
+    } else {
+        importRows.forEach(r => {
+            const ex = byName.get(r.name);
+            if (ex) ex.price = r.price;
+            else editMenuItems.push({ id: generateMenuItemId(), name: r.name, price: r.price });
+        });
+        editMenuItems = editMenuItems.map(i => ({ ...i }));
+    }
+    editingMenuItemIndex = null;
+    renderEditMenuItems();
+    hideModal('menuImport');
+    alert(`已匯入 ${importRows.length} 項，記得按下方「儲存菜單」才會生效`);
+}
+
+function exportMenuCsv() {
+    if (editMenuItems.length === 0) return alert('這份菜單還沒有品項');
+    const q = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+    const csv = '\uFEFF名稱,價格\r\n' + editMenuItems.map(i => `${q(i.name)},${priceVal(i.price)}`).join('\r\n') + '\r\n';
+    const name = (document.getElementById('menu-name-input').value.trim() || '菜單').replace(/[\\/:*?"<>|]/g, '');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `${name}.csv`;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { a.remove(); URL.revokeObjectURL(a.href); }, 1000);
 }
 
 function removeEditMenuItem(index) {

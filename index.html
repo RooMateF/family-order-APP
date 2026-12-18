@@ -103,6 +103,29 @@
             </div>
         </div>
 
+        <!-- 匯入菜單表格 Modal -->
+        <div id="menu-import-modal" class="modal">
+            <div class="modal-content modal-large">
+                <div class="modal-header"><h2>匯入菜單表格</h2></div>
+                <p class="modal-message">上傳 Excel／CSV 檔，或從試算表複製「名稱、價格」兩欄直接貼上</p>
+                <label class="btn btn-secondary btn-large import-file-label">
+                    選擇檔案（.xlsx / .csv）
+                    <input type="file" id="menu-import-file" accept=".csv,.tsv,.txt,.xlsx,.xls" hidden>
+                </label>
+                <textarea id="menu-import-text" class="menu-import-text" rows="6"
+                    placeholder="或貼在這裡，例如：&#10;烤雞排佐青醬蛤蜊燉飯	380&#10;附餐湯品	0"></textarea>
+                <div class="import-mode">
+                    <label><input type="radio" name="import-mode" value="replace" checked> 取代整份菜單</label>
+                    <label><input type="radio" name="import-mode" value="append"> 加到現有品項後面</label>
+                </div>
+                <div id="menu-import-preview" class="menu-import-preview"></div>
+                <div class="form-actions">
+                    <button type="button" class="btn btn-ghost" id="cancel-menu-import">取消</button>
+                    <button type="button" class="btn btn-primary" id="confirm-menu-import" disabled>匯入</button>
+                </div>
+            </div>
+        </div>
+
         <!-- 從菜單載入轉盤選項 Modal -->
         <div id="wheel-menu-modal" class="modal">
             <div class="modal-content">
@@ -180,6 +203,10 @@
             <div class="section">
                 <h2 class="section-title">餐點項目</h2>
                 <p class="menu-item-price-note">點擊 ✎ 可修改品項名稱／價格，儲存後會自動同步到所有正在進行中的點餐</p>
+                <div class="menu-io-row">
+                    <button type="button" class="btn btn-secondary btn-small" id="menu-import-btn">匯入表格</button>
+                    <button type="button" class="btn btn-ghost btn-small" id="menu-export-btn">匯出表格</button>
+                </div>
                 <div class="menu-bulk-adjust">
                     <span class="menu-bulk-label">全部調價</span>
                     <input type="number" id="bulk-adjust-amount" placeholder="例如 20 或 -10">
