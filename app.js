@@ -538,7 +538,7 @@ function showMenuSuggestions(input) {
     const rect = input.getBoundingClientRect();
     const viewportHeight = window.innerHeight;
     const spaceBelow = viewportHeight - rect.bottom;
-    const menuHeight = Math.min(matches.length * 52, 220);
+    const menuHeight = Math.min(matches.length * 72, 260);
     
     if (spaceBelow < menuHeight && rect.top > menuHeight) {
         suggestions.style.bottom = (viewportHeight - rect.top + 4) + 'px';
@@ -552,7 +552,7 @@ function showMenuSuggestions(input) {
     suggestions.style.width = Math.max(rect.width, 280) + 'px';
     
     // 使用 data 屬性存儲資料
-    suggestions.innerHTML = matches.slice(0, 10).map(item => `
+    suggestions.innerHTML = matches.map(item => `
         <div class="menu-suggestion-item" data-name="${item.name.replace(/"/g, '&quot;')}" data-price="${item.price || 0}">
             <span class="menu-suggestion-name">${item.name}</span>
             ${item.price ? `<span class="menu-suggestion-price">$${item.price}</span>` : ''}
