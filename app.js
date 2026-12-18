@@ -603,10 +603,9 @@ function selectSuggestion(name, price) {
     }
     
     // 更新資料庫
-    updateSingleOrder(memberId, parseInt(index), 'name', name);
-    if (price !== undefined && price !== null) {
-        updateSingleOrder(memberId, parseInt(index), 'price', price);
-    }
+    const fields = { name };
+    if (price !== undefined && price !== null) fields.price = price;
+    updateOrderFields(memberId, parseInt(index), fields);
     
     activeSuggestionInput = null;
     
@@ -614,7 +613,8 @@ function selectSuggestion(name, price) {
     setTimeout(() => {
         suggestionJustSelected = false;
         skipNextRender = false;
-    }, 500);
+        if (currentGatheringData) renderGatheringDetail(currentGatheringData);
+    }, 800);
 }
 
 function handleInputBlur(input, memberId, index) {
@@ -678,100 +678,71 @@ function initMenuSuggestionEvents() {
 }
 
 // ===== 資料操作 - 使用整個物件更新避免中文路徑問題 =====
-async function updateAttendance(memberId, attending) {
+// 所有「點餐／出席」寫入都走 transaction：讀取最新資料 → 修改 → 寫回，
+// 同時有多個寫入（例如選餐點時同時寫名稱＋價格、或多人同時操作）也不會互相蓋掉
+async function mutateGathering(mutator) {
     if (!currentGatheringId) return;
-    
+    const ref = db.collection('gatherings').doc(currentGatheringId);
     try {
-        const doc = await db.collection('gatherings').doc(currentGatheringId).get();
-        const data = doc.data();
-        const attendees = data.attendees || {};
-        const orders = data.orders || {};
-        
+        await db.runTransaction(async tx => {
+            const snap = await tx.get(ref);
+            const data = snap.data() || {};
+            const orders = data.orders || {};
+            const attendees = data.attendees || {};
+            mutator(orders, attendees);
+            tx.update(ref, { orders, attendees });
+        });
+    } catch (e) {
+        console.error('更新資料失敗:', e);
+    }
+}
+
+async function updateAttendance(memberId, attending) {
+    await mutateGathering((orders, attendees) => {
         attendees[memberId] = attending;
-        
         if (!attending) {
             delete orders[memberId];
         } else {
             orders[memberId] = [{ name: '', price: '' }];
         }
-        
-        await db.collection('gatherings').doc(currentGatheringId).update({
-            attendees: attendees,
-            orders: orders
-        });
-    } catch (e) {
-        console.error('更新出席失敗:', e);
-    }
+    });
+}
+
+// 一次更新同一筆餐點的名稱和／或價格（fields 例如 { name, price }）
+async function updateOrderFields(memberId, index, fields) {
+    await mutateGathering(orders => {
+        const arr = Array.isArray(orders[memberId]) ? orders[memberId] : [];
+        while (arr.length <= index) arr.push({ name: '', price: '' });
+        const cur = arr[index] || { name: '', price: '' };
+        if ('name' in fields) cur.name = String(fields.name == null ? '' : fields.name).trim();
+        if ('price' in fields) {
+            const n = parseInt(fields.price);
+            cur.price = (fields.price === '' || fields.price == null || isNaN(n)) ? '' : n;  // 允許 0
+        }
+        arr[index] = cur;
+        orders[memberId] = arr;
+    });
 }
 
 async function updateSingleOrder(memberId, index, field, value) {
-    if (!currentGatheringId) return;
-    
-    try {
-        const doc = await db.collection('gatherings').doc(currentGatheringId).get();
-        const data = doc.data();
-        const orders = data.orders || {};
-        const arr = orders[memberId] || [{ name: '', price: '' }];
-        
-        if (!arr[index]) arr[index] = { name: '', price: '' };
-        
-        if (field === 'price') {
-            // 處理價格：允許 0，只有空字串或非數字才設為空
-            const numValue = parseInt(value);
-            arr[index][field] = (value === '' || value === null || value === undefined || isNaN(numValue)) ? '' : numValue;
-        } else {
-            arr[index][field] = value.trim();
-        }
-        
-        orders[memberId] = arr;
-        
-        await db.collection('gatherings').doc(currentGatheringId).update({
-            orders: orders
-        });
-    } catch (e) {
-        console.error('更新餐點失敗:', e);
-    }
+    return updateOrderFields(memberId, index, { [field]: value });
 }
 
 async function addOrder(memberId) {
-    if (!currentGatheringId) return;
-    
-    try {
-        const doc = await db.collection('gatherings').doc(currentGatheringId).get();
-        const data = doc.data();
-        const orders = data.orders || {};
+    await mutateGathering(orders => {
         const arr = orders[memberId] || [];
-        
         arr.push({ name: '', price: '' });
         orders[memberId] = arr;
-        
-        await db.collection('gatherings').doc(currentGatheringId).update({
-            orders: orders
-        });
-    } catch (e) {
-        console.error('新增餐點失敗:', e);
-    }
+    });
 }
 
 async function removeOrder(memberId, index) {
-    if (!currentGatheringId) return;
-    
-    try {
-        const doc = await db.collection('gatherings').doc(currentGatheringId).get();
-        const data = doc.data();
-        const orders = data.orders || {};
+    await mutateGathering(orders => {
         const arr = orders[memberId] || [];
-        
         arr.splice(index, 1);
         if (arr.length === 0) arr.push({ name: '', price: '' });
         orders[memberId] = arr;
-        
-        await db.collection('gatherings').doc(currentGatheringId).update({
-            orders: orders
-        });
-    } catch (e) {
-        console.error('移除餐點失敗:', e);
-    }
+    });
 }
 
 async function toggleOrderStatus() {
@@ -1043,14 +1014,13 @@ function selectMenuPickerItem(name, price) {
     if (nameInput) nameInput.value = name;
     if (priceInputEl) priceInputEl.value = price;
     
-    updateSingleOrder(memberId, index, 'name', name);
-    updateSingleOrder(memberId, index, 'price', price);
+    updateOrderFields(memberId, index, { name, price });
     
     hideModal('menuPicker');
     pickerTargetMemberId = null;
     pickerTargetIndex = null;
     
-    setTimeout(() => { skipNextRender = false; }, 500);
+    setTimeout(() => { skipNextRender = false; if (currentGatheringData) renderGatheringDetail(currentGatheringData); }, 800);
 }
 
 // ===== 輪盤（全域共用，使用獨立的 Firestore document）=====
